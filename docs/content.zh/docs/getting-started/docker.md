@@ -187,3 +187,23 @@ infini-gateway    | [12-30 13:24:16] [INF] [runner.go:59] pipeline: primary star
 infini-gateway    | [12-30 13:24:16] [INF] [entry.go:257] entry [es_gateway] listen at: http://0.0.0.0:8000
 infini-gateway    | [12-30 13:24:16] [INF] [app.go:247] gateway now started.
 ```
+
+## 接入 Console 管理
+
+如果需要将 Gateway 注册到 INFINI Console，在 Console 中通过有 `GatewayInstanceWrite` 权限的账号申请注册 Token（API：`POST /instance/_prepare_gateway_docker_registration`），该接口返回 `token`、`ca_cert`、`client_cert` 和 `client_key`；在 Console 的 Gateway 安装窗口切换到 Docker 模式即可生成完整命令；也可以将 `token`、`ca_cert`、`client_cert` 和 `client_key` 分别保存为 `registration.token`、`ca.crt`、`client.crt` 和 `client.key`。请妥善保护私钥和注册 Token。注册成功后，Gateway 会将交换得到的 Manager API Token、证书和注册状态保存到数据目录。
+
+```bash
+docker volume create gateway-data
+docker run -d --restart unless-stopped --name gateway \
+  -p 2900:2900 -p 8000:8000 \
+  -e GATEWAY_CONSOLE_ENDPOINT=https://console.example.com \
+  -e GATEWAY_REGISTRATION_TOKEN_FILE=/run/console-certs/registration.token \
+  -e GATEWAY_CONSOLE_CA_CERT_FILE=/run/console-certs/ca.crt \
+  -e GATEWAY_CONSOLE_CLIENT_CERT_FILE=/run/console-certs/client.crt \
+  -e GATEWAY_CONSOLE_CLIENT_KEY_FILE=/run/console-certs/client.key \
+  -v "$(pwd)/.gateway-console-certs:/run/console-certs:ro" \
+  -v gateway-data:/data \
+  infinilabs/gateway:{{< globaldata "gateway" "version" >}}
+```
+
+`/data` 必须使用持久化卷。容器重启或删除后重新创建时，复用同一个 `gateway-data` 卷即可恢复 Gateway 身份；不要在已有实例上更换或删除该卷。注册 Token 只用于首次注册，后续请求使用已持久化的 Manager API Token。

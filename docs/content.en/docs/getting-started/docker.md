@@ -187,3 +187,23 @@ infini-gateway    | [12-30 13:24:16] [INF] [runner.go:59] pipeline: primary star
 infini-gateway    | [12-30 13:24:16] [INF] [entry.go:257] entry [es_gateway] listen at: http://0.0.0.0:8000
 infini-gateway    | [12-30 13:24:16] [INF] [app.go:247] gateway now started.
 ```
+
+## Connecting to Console
+
+To register Gateway with INFINI Console, request a registration token in Console using an account with the `GatewayInstanceWrite` permission (API: `POST /instance/_prepare_gateway_docker_registration`). The API returns `token`, `ca_cert`, `client_cert` and `client_key`; switch to Docker mode in the Console Gateway installation dialog to generate the complete command. Alternatively, save `token`, `ca_cert`, `client_cert` and `client_key` as `registration.token`, `ca.crt`, `client.crt` and `client.key`. Protect the private key and registration token. After registration, Gateway persists the exchanged Manager API token, certificates and registration state in its data directory.
+
+```bash
+docker volume create gateway-data
+docker run -d --restart unless-stopped --name gateway \
+  -p 2900:2900 -p 8000:8000 \
+  -e GATEWAY_CONSOLE_ENDPOINT=https://console.example.com \
+  -e GATEWAY_REGISTRATION_TOKEN_FILE=/run/console-certs/registration.token \
+  -e GATEWAY_CONSOLE_CA_CERT_FILE=/run/console-certs/ca.crt \
+  -e GATEWAY_CONSOLE_CLIENT_CERT_FILE=/run/console-certs/client.crt \
+  -e GATEWAY_CONSOLE_CLIENT_KEY_FILE=/run/console-certs/client.key \
+  -v "$(pwd)/.gateway-console-certs:/run/console-certs:ro" \
+  -v gateway-data:/data \
+  infinilabs/gateway:{{< globaldata "gateway" "version" >}}
+```
+
+The `/data` directory must use a persistent volume. Reuse the same `gateway-data` volume when restarting or recreating the container to restore the Gateway identity. Do not replace or remove this volume for an existing instance. The registration token is used for bootstrap only; subsequent requests use the persisted Manager API token.
