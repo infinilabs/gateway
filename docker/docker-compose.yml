@@ -10,10 +10,11 @@ services:
     ports:
       - 2900:2900
       - 8000:8000
-      - 61111:61111
     container_name: "infini-gateway"
     volumes:
-      - ../gateway.yml:/gateway.yml
+      - gateway-config:/config
+      - gateway-data:/data
 
 volumes:
-  dist:
+  gateway-config:
+  gateway-data:

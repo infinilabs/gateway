@@ -13,9 +13,9 @@ env: #use $[[env.LOGGING_ES_ENDPOINT]] in config instead
   GW_BINDING: "0.0.0.0:8000"
   API_BINDING: "0.0.0.0:2900"
 
-path.data: data
-path.logs: log
-path.configs: config # directory of additional gateway configurations
+path.data: /data
+path.logs: /data/logs
+path.configs: /config/config # directory of additional gateway configurations
 
 configs.auto_reload: false # set true to auto reload gateway configurations
 

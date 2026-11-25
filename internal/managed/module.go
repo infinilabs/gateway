@@ -20,6 +20,7 @@ import (
 const (
 	moduleName                      = "managed_gateway_bootstrap"
 	gatewayConsoleEndpointEnv       = "GATEWAY_CONSOLE_ENDPOINT"
+	gatewayConsoleEndpointFileEnv   = "GATEWAY_CONSOLE_ENDPOINT_FILE"
 	gatewayRegistrationTokenEnv     = "GATEWAY_REGISTRATION_TOKEN"
 	gatewayRegistrationTokenFileEnv = "GATEWAY_REGISTRATION_TOKEN_FILE"
 	gatewayConsoleCACertEnv         = "GATEWAY_CONSOLE_CA_CERT"
@@ -65,7 +66,50 @@ func (m *ManagedModule) Setup() {
 // exchanged manager API token so restarts never replace a valid long-lived token with
 // an expired/consumed registration token.
 func configureManagedRegistrationFromEnvironment() error {
-	endpoint := strings.TrimSpace(os.Getenv(gatewayConsoleEndpointEnv))
+	// Docker deployments provide the Console bootstrap secret file. In that case
+	// Gateway performs its own one-time registration before configuring Managed mode.
+	if strings.TrimSpace(os.Getenv(consoleBootstrapSecretFileEnv)) != "" {
+		managerToken, err := loadManagerAccessToken()
+		if err != nil {
+			return fmt.Errorf("load persisted manager API token: %w", err)
+		}
+		bootstrapToken, err := loadBootstrapToken()
+		if err != nil {
+			return fmt.Errorf("load persisted bootstrap registration token: %w", err)
+		}
+		if managerToken == "" && bootstrapToken == "" && strings.TrimSpace(os.Getenv(gatewayRegistrationTokenEnv)) == "" && strings.TrimSpace(os.Getenv(gatewayRegistrationTokenFileEnv)) == "" {
+			endpoint, token, err := bootstrapManagedGateway()
+			if err != nil {
+				return err
+			}
+			if endpoint != "" && token != "" {
+				if err := saveBootstrapToken(token); err != nil {
+					return fmt.Errorf("persist bootstrap registration token: %w", err)
+				}
+				if err := os.Setenv(gatewayConsoleEndpointEnv, endpoint); err != nil {
+					return err
+				}
+				if err := os.Setenv(gatewayRegistrationTokenEnv, token); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	endpoint, err := readEnvValueOrFile(gatewayConsoleEndpointEnv, gatewayConsoleEndpointFileEnv)
+	if err != nil {
+		return fmt.Errorf("read Console endpoint: %w", err)
+	}
+	endpoint = strings.TrimSpace(endpoint)
+	// After the first successful bootstrap, the one-time token may be gone while
+	// the exchanged manager token and certificates remain in Gateway's data volume.
+	// Keep the Console URL available as the endpoint on every subsequent restart.
+	if endpoint == "" && strings.TrimSpace(os.Getenv(consoleBootstrapSecretFileEnv)) != "" {
+		endpoint = strings.TrimSpace(os.Getenv(gatewayConsoleURLEnv))
+		if endpoint == "" {
+			endpoint = strings.TrimSpace(os.Getenv("CONSOLE_URL"))
+		}
+	}
 	registrationToken, err := readEnvValueOrFile(gatewayRegistrationTokenEnv, gatewayRegistrationTokenFileEnv)
 	if err != nil {
 		return err
