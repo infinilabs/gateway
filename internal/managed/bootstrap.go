@@ -73,29 +73,18 @@ func bootstrapManagedGateway() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if err := waitForConsole(client, consoleURL); err != nil {
-		return "", "", err
+	for {
+		if err := waitForConsole(client, consoleURL); err == nil {
+			break
+		} else {
+			fmt.Printf("[WARN] waiting for Console health check: %v; will keep waiting\n", err)
+			time.Sleep(parseBootstrapDuration(consoleBootstrapWaitIntervalEnv, 3*time.Second))
+		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, consoleURL+gatewayBootstrapPreparePath, bytes.NewReader([]byte("{}")))
+	body, err := requestGatewayRegistration(client, consoleURL, secret)
 	if err != nil {
-		return "", "", fmt.Errorf("create Gateway bootstrap request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Console-Bootstrap-Secret", secret)
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", "", fmt.Errorf("request Gateway registration credentials: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", "", fmt.Errorf("read Console registration response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("Console registration API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", "", err
 	}
 	var result gatewayBootstrapResponse
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -115,6 +104,56 @@ func bootstrapManagedGateway() (string, string, error) {
 		return "", "", err
 	}
 	return strings.TrimRight(result.Endpoint, "/"), result.Token, nil
+}
+
+// requestGatewayRegistration keeps the Gateway process alive while Console is
+// starting. In particular, Console returns 503/CONSOLE_NOT_READY until its ORM
+// handler is registered; the request is retried with bounded exponential backoff.
+func requestGatewayRegistration(client *http.Client, consoleURL, secret string) ([]byte, error) {
+	delay := parseBootstrapDuration(consoleBootstrapWaitIntervalEnv, 3*time.Second)
+	const maxDelay = 60 * time.Second
+	for attempt := 1; ; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, consoleURL+gatewayBootstrapPreparePath, bytes.NewReader([]byte("{}")))
+		if err != nil {
+			cancel()
+			return nil, fmt.Errorf("create Gateway bootstrap request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Console-Bootstrap-Secret", secret)
+		resp, requestErr := client.Do(req)
+		if requestErr != nil {
+			cancel()
+			fmt.Printf("[WARN] Console Gateway registration request failed (attempt %d): %v; retrying in %s\n", attempt, requestErr, delay)
+		} else {
+			body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+			_ = resp.Body.Close()
+			cancel()
+			if readErr != nil {
+				fmt.Printf("[WARN] failed to read Console Gateway registration response (attempt %d): %v; retrying in %s\n", attempt, readErr, delay)
+			} else if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+				return body, nil
+			} else if resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+				if retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After")); retryAfter != "" {
+					if seconds, parseErr := time.ParseDuration(retryAfter + "s"); parseErr == nil && seconds > 0 {
+						delay = seconds
+					}
+				}
+				fmt.Printf("[WARN] Console is not ready for Gateway registration (HTTP %d, attempt %d): %s; retrying in %s\n", resp.StatusCode, attempt, strings.TrimSpace(string(body)), delay)
+			} else {
+				return nil, fmt.Errorf("Console registration API returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			}
+		}
+
+		timer := time.NewTimer(delay)
+		<-timer.C
+		if delay < maxDelay {
+			delay *= 2
+			if delay > maxDelay {
+				delay = maxDelay
+			}
+		}
+	}
 }
 
 func newBootstrapHTTPClient() (*http.Client, error) {

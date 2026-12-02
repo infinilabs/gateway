@@ -228,13 +228,21 @@ func TestBootstrapManagedGatewayRequestsAndPersistsCredentials(t *testing.T) {
 	gatewayDataDir = func() string { return dataDir }
 	t.Cleanup(func() { gatewayDataDir = oldDataDir })
 
+	registrationAttempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
 			w.WriteHeader(http.StatusOK)
 		case gatewayBootstrapPreparePath:
+			registrationAttempts++
 			if got := r.Header.Get("X-Console-Bootstrap-Secret"); got != "0123456789abcdef0123456789abcdef0123456789abcdef" {
 				t.Errorf("unexpected bootstrap secret: %q", got)
+			}
+			if registrationAttempts == 1 {
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"status":"pending","code":"CONSOLE_NOT_READY","retryable":true}`)
+				return
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"id":"id-1","endpoint":"http://console.example.com:9000","token":"one-time-token","expired_at":"2099-01-01T00:00:00Z","ca_cert":"ca-pem","client_cert":"client-cert-pem","client_key":"client-key-pem"}`)
@@ -256,6 +264,9 @@ func TestBootstrapManagedGatewayRequestsAndPersistsCredentials(t *testing.T) {
 	}
 	if endpoint != "http://console.example.com:9000" || token != "one-time-token" {
 		t.Fatalf("unexpected bootstrap result: endpoint=%q token=%q", endpoint, token)
+	}
+	if registrationAttempts != 2 {
+		t.Fatalf("expected Gateway to retry after Console HTTP 503, got %d registration attempts", registrationAttempts)
 	}
 	certDir := filepath.Join(dataDir, "managed-console-certs")
 	for name, expected := range map[string]string{"ca.crt": "ca-pem\n", "client.crt": "client-cert-pem\n", "client.key": "client-key-pem\n"} {
