@@ -108,9 +108,9 @@ func bootstrapManagedGateway() (string, string, error) {
 
 // requestGatewayRegistration keeps the Gateway process alive while Console is
 // starting. In particular, Console returns 503/CONSOLE_NOT_READY until its ORM
-// handler is registered; the request is retried with bounded exponential backoff.
+// handler is registered; retries use a 60-second default interval.
 func requestGatewayRegistration(client *http.Client, consoleURL, secret string) ([]byte, error) {
-	delay := parseBootstrapDuration(consoleBootstrapWaitIntervalEnv, 3*time.Second)
+	delay := parseBootstrapDuration(consoleBootstrapWaitIntervalEnv, 60*time.Second)
 	const maxDelay = 60 * time.Second
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -148,10 +148,7 @@ func requestGatewayRegistration(client *http.Client, consoleURL, secret string) 
 		timer := time.NewTimer(delay)
 		<-timer.C
 		if delay < maxDelay {
-			delay *= 2
-			if delay > maxDelay {
-				delay = maxDelay
-			}
+			delay = maxDelay
 		}
 	}
 }
